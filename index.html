@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#EEF0F7">
+<title>Privora</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%235B5CE4'/%3E%3Cpath d='M18 44V22a4 4 0 0 1 4-4h10a10 10 0 0 1 0 20h-8v6z' fill='%23fff'/%3E%3Ccircle cx='30' cy='28' r='5' fill='%23C084FC'/%3E%3C/svg%3E">
+<style>
+  body { margin: 0; background: #EEF0F7; color: #1D2033; font: 15px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  .pv-laden { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; text-align: center; }
+  .pv-marke { width: 56px; height: 56px; margin: 0 auto 18px; }
+  .pv-punkt { width: 32px; height: 32px; margin: 0 auto 14px; border-radius: 50%; border: 3px solid #EEEEFC; border-top-color: #5B5CE4; animation: drehen 0.8s linear infinite; }
+  .pv-karte { max-width: 380px; padding: 26px 28px; border-radius: 22px; background: #fff; box-shadow: 0 20px 40px -22px rgba(29, 32, 51, 0.32), inset 0 0 0 1px #EDEEF4; }
+  .pv-karte strong { display: block; font-size: 16px; margin-bottom: 6px; }
+  .pv-karte p, .pv-laden p { margin: 0; color: #6C7086; }
+  @keyframes drehen { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="pv-laden" id="pv-laden"><div>
+  <svg class="pv-marke" viewBox="0 0 64 64" aria-hidden="true">
+    <defs>
+      <linearGradient id="pv-v" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8A8BFF"/><stop offset="1" stop-color="#5B5CE4"/></linearGradient>
+      <linearGradient id="pv-p" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#8B5CF6"/></linearGradient>
+    </defs>
+    <rect width="64" height="64" rx="16" fill="url(#pv-v)"/>
+    <path d="M18 44V22a4 4 0 0 1 4-4h10a10 10 0 0 1 0 20h-8v6z" fill="#FFFFFF"/>
+    <circle cx="30" cy="28" r="5" fill="url(#pv-p)"/>
+  </svg>
+  <div class="pv-punkt"></div>
+  <p>Privora wird geladen …</p>
+</div></div>
+<script type="module">
+// Lädt die verschlüsselte Oberfläche. Der Schlüssel kommt einmal über den Link (#k=…) und bleibt danach im Browser,
+// damit Neuladen und Navigation ohne Link funktionieren.
+const SPEICHER = "privora-vorschau-schluessel";
+const box = document.getElementById("pv-laden");
+const marke = box.querySelector("svg").outerHTML;
+const hinweis = (titel, text) => { box.innerHTML = `<div class="pv-karte">${marke}<strong>${titel}</strong><p>${text}</p></div>`; };
+const bytes = (s) => {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (z) => z.charCodeAt(0));
+};
+
+// Link mit Schlüssel auch dann übernehmen, wenn er in einen schon offenen Tab eingefügt wird (dort lädt der Browser
+// bei geänderter Raute nicht neu)
+const neuerSchluessel = () => new URLSearchParams(location.hash.slice(1)).get("k");
+addEventListener("hashchange", () => {
+  const k = neuerSchluessel();
+  if (!k) return;
+  localStorage.setItem(SPEICHER, k);
+  history.replaceState(null, "", `${location.pathname}${location.search}#/`);
+  location.reload();
+});
+
+const ausLink = neuerSchluessel();
+if (ausLink) {
+  localStorage.setItem(SPEICHER, ausLink);
+  history.replaceState(null, "", `${location.pathname}${location.search}#/`);
+}
+const roh = ausLink || localStorage.getItem(SPEICHER);
+
+if (!roh || !window.crypto?.subtle) {
+  hinweis("Link unvollständig", "Bitte den vollständigen Link öffnen, der verschickt wurde.");
+} else {
+  try {
+    const schluessel = await crypto.subtle.importKey("raw", bytes(roh), "AES-GCM", false, ["decrypt"]);
+    const antwort = await fetch("d/paket.bin?v=42557be16519", { cache: "no-cache" });
+    if (!antwort.ok) throw new Error(`Paket nicht geladen (${antwort.status})`);
+    const puffer = await antwort.arrayBuffer();
+    let klar;
+    try {
+      klar = await crypto.subtle.decrypt({ name: "AES-GCM", iv: puffer.slice(0, 12) }, schluessel, puffer.slice(12));
+    } catch {
+      localStorage.removeItem(SPEICHER);
+      hinweis("Link nicht mehr gültig", "Bitte nach dem aktuellen Link fragen.");
+      klar = null;
+    }
+    if (klar) {
+      const paket = JSON.parse(new TextDecoder().decode(klar));
+      const urls = Object.fromEntries(Object.entries(paket.dateien).map(([pfad, [typ, b64]]) => [pfad, URL.createObjectURL(new Blob([bytes(b64)], { type: typ }))]));
+      window.PR_DATEIEN = urls;
+      const ersetzen = (text) => text.replace(/\b(?:bilder|schrift)\/[\w./-]+?\.(?:png|svg|webp|woff2)\b/g, (pfad) => urls[pfad] || pfad);
+      const tauschen = (img) => { const s = img.getAttribute("src"); if (s && urls[s]) img.src = urls[s]; };
+      new MutationObserver((liste) => {
+        for (const m of liste) {
+          if (m.type === "attributes") { tauschen(m.target); continue; }
+          m.addedNodes.forEach((n) => { if (n.nodeType !== 1) return; if (n.tagName === "IMG") tauschen(n); n.querySelectorAll?.("img").forEach(tauschen); });
+        }
+      }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+      const stil = document.createElement("style");
+      stil.textContent = ersetzen(paket.css);
+      document.head.append(stil);
+      // Alles aus index.html zwischen <body> und dem ersten <script> laden (SVG-Sprites + Wurzel + Toasts + Ebenen)
+      document.body.innerHTML = ersetzen(paket.body);
+      for (const quelle of paket.js) {
+        const s = document.createElement("script");
+        s.textContent = ersetzen(quelle);
+        document.body.append(s);
+      }
+    }
+  } catch (fehler) {
+    console.error(fehler);
+    hinweis("Das hat nicht geklappt", "Bitte die Seite neu laden.");
+  }
+}
+</script>
+</body>
+</html>
