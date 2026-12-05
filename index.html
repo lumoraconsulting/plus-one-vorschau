@@ -68,7 +68,7 @@ if (!roh || !window.crypto?.subtle) {
 } else {
   try {
     const schluessel = await crypto.subtle.importKey("raw", bytes(roh), "AES-GCM", false, ["decrypt"]);
-    const antwort = await fetch("d/paket.bin?v=073891589eb6", { cache: "no-cache" });
+    const antwort = await fetch("d/paket.bin?v=e90090f41d94", { cache: "no-cache" });
     if (!antwort.ok) throw new Error(`Paket nicht geladen (${antwort.status})`);
     const puffer = await antwort.arrayBuffer();
     let klar;
@@ -101,6 +101,8 @@ if (!roh || !window.crypto?.subtle) {
         s.textContent = ersetzen(quelle);
         document.body.append(s);
       }
+      // Alle Routen sind jetzt registriert – App starten
+      window.PR?._start?.();
     }
   } catch (fehler) {
     console.error(fehler);
