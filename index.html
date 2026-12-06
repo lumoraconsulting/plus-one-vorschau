@@ -65,7 +65,7 @@ if (!roh || !window.crypto?.subtle) {
 } else {
   try {
     const schluessel = await crypto.subtle.importKey("raw", bytes(roh), "AES-GCM", false, ["decrypt"]);
-    const antwort = await fetch("d/paket.bin?v=849d157222a7", { cache: "no-cache" });
+    const antwort = await fetch("d/paket.bin?v=5a864b105355", { cache: "no-cache" });
     if (!antwort.ok) throw new Error(`Paket nicht geladen (${antwort.status})`);
     const puffer = await antwort.arrayBuffer();
     let klar;
@@ -80,6 +80,17 @@ if (!roh || !window.crypto?.subtle) {
       const paket = JSON.parse(new TextDecoder().decode(klar));
       const urls = Object.fromEntries(Object.entries(paket.dateien).map(([pfad, [typ, b64]]) => [pfad, URL.createObjectURL(new Blob([bytes(b64)], { type: typ }))]));
       window.PR_DATEIEN = urls;
+      // Kurzvideos liegen einzeln verschlüsselt neben dem Paket und werden erst beim Abspielen geholt
+      const videos = paket.videos || {};
+      const geholt = {};
+      window.PR_VIDEO = (pfad) => (geholt[pfad] ??= (async () => {
+        if (!videos[pfad]) throw new Error(`Video fehlt: ${pfad}`);
+        const r = await fetch(videos[pfad]);
+        if (!r.ok) throw new Error(`Video nicht geladen (${r.status})`);
+        const p = await r.arrayBuffer();
+        const klar = await crypto.subtle.decrypt({ name: "AES-GCM", iv: p.slice(0, 12) }, schluessel, p.slice(12));
+        return URL.createObjectURL(new Blob([klar], { type: "video/mp4" }));
+      })().catch((e) => { delete geholt[pfad]; throw e; }));
       const ersetzen = (text) => text.replace(/\b(?:bilder|schrift)\/[\w./-]+?\.(?:png|svg|webp|woff2)\b/g, (pfad) => urls[pfad] || pfad);
       const tauschen = (img) => { const s = img.getAttribute("src"); if (s && urls[s]) img.src = urls[s]; };
       new MutationObserver((liste) => {
